@@ -114,7 +114,7 @@ export async function revokeMastodonSession(session: MastodonSession): Promise<v
 	await request(session.server, '/oauth/revoke', { method: 'POST', body: JSON.stringify({ client_id: session.clientId, client_secret: session.clientSecret, token: session.accessToken }) });
 }
 
-export function mastodonStatusText(body: PostNode, maxCharacters: number, reservedPerUrl: number, sourceUrl?: string): string {
+export function mastodonStatusText(body: PostNode, maxCharacters: number, reservedPerUrl: number, sourceUrl: string): string {
 	const plain = (node: PostNode): string => {
 		if (node.type === 'image2') return '';
 		if (node.type === 'hardBreak') return '\n';
@@ -130,20 +130,12 @@ export function mastodonStatusText(body: PostNode, maxCharacters: number, reserv
 	const isUrl = (token: string): boolean => /^(?:https?:\/\/|www\.)/.test(token);
 	const cost = (token: string): number => isUrl(token) ? reservedPerUrl + (token.match(/[.,;:!?)\]}>"']+$/)?.[0].length || 0) : 1;
 	if (tokens.reduce((sum, token) => sum + cost(token), 0) <= maxCharacters) return text;
-	const links = [...new Set(tokens.filter(isUrl))].filter(url => url.replace(/[.,;:!?)\]}>"']+$/, '') !== sourceUrl);
-	if (sourceUrl) links.push(sourceUrl);
-	const suffix = links.length ? `\n\n${links.join('\n')}` : '';
-	const budget = maxCharacters - links.reduce((sum, url) => sum + cost(url), 0) - (links.length ? links.length + 1 : 0) - 3;
-	if (budget < 0) throw new MastodonError(t('mastodonTooManyLinks'));
-	let shortened = '';
-	let used = 0;
-	for (const token of tokens) {
-		if (isUrl(token)) continue;
-		if (used + cost(token) > budget) break;
-		shortened += token;
-		used += cost(token);
-	}
-	return `${shortened.replace(/\s+$/, '')}...${suffix}`;
+	if (reservedPerUrl > maxCharacters) throw new MastodonError(t('mastodonTooManyLinks'));
+	const budget = maxCharacters - reservedPerUrl - 2 - 3;
+	if (budget <= 0) return sourceUrl;
+	const excerpt = tokens.filter(token => !isUrl(token)).join('').replace(/[ \t]+/g, ' ').trim();
+	const shortened = Array.from(excerpt).slice(0, budget).join('').replace(/\s+$/, '');
+	return shortened ? `${shortened}...\n\n${sourceUrl}` : sourceUrl;
 }
 
 export async function publishMastodonNote(session: MastodonSession, body: PostNode, sourceUrl: string): Promise<string> {

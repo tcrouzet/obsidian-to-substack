@@ -55,14 +55,8 @@ module.exports = (async () => {
 
 	const link = 'https://substack.com/note/c-123';
 	const short = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'A short note.' }] }] };
-	assert.equal(mastodonStatusText(short, 100, 23), 'A short note.');
 	assert.equal(mastodonStatusText(short, 100, 23, link), 'A short note.', 'Do not add a Substack footer when the complete text fits');
 	const long = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '😀 A long note. '.repeat(100) }] }] };
-	const shortened = mastodonStatusText(long, 100, 23);
-	assert.ok(shortened.endsWith('...'));
-	assert.equal(shortened.includes(link), false);
-	assert.ok(Array.from(shortened).length <= 100);
-	assert.equal(shortened.includes('\ufffd'), false);
 	const mastodonLength = text => Array.from(text.replace(/https?:\/\/[^\s]+/g, 'u'.repeat(23))).length;
 	const withFooter = mastodonStatusText(long, 100, 23, link);
 	assert.ok(withFooter.endsWith('...\n\n'+link), 'A shortened post must end with the complete Substack Note URL on its own line');
@@ -71,27 +65,41 @@ module.exports = (async () => {
 	const exactlyFits = { type: 'doc', content: [{ type: 'text', text: 'a'.repeat(100) }] };
 	assert.equal(mastodonStatusText(exactlyFits, 100, 23, link), 'a'.repeat(100));
 	const linked = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Read this', marks: [{ type: 'link', attrs: { href: 'https://example.org/article' } }] }] }] };
-	assert.ok(mastodonStatusText(linked, 200, 23).includes('https://example.org/article'));
+	assert.ok(mastodonStatusText(linked, 200, 23, link).includes('https://example.org/article'), 'Keep inline links when the full Note fits');
 	const articleLink = 'https://example.org/article';
 	const lateLink = { type: 'doc', content: [...long.content, ...linked.content] };
-	assert.ok(mastodonStatusText(lateLink, 100, 23).endsWith('...\n\n' + articleLink), 'Keep a labeled link beyond the truncated text');
+	const lateExcerpt = mastodonStatusText(lateLink, 100, 23, link);
+	assert.ok(lateExcerpt.endsWith('...\n\n'+link));
+	assert.equal(lateExcerpt.includes(articleLink), false, 'Do not collect links from the omitted part of the Note');
 	const rawLinks = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Long note. '.repeat(100) + articleLink + '\nhttps://example.org/second' }] }] };
-	const preserved = mastodonStatusText(rawLinks, 100, 23);
-	assert.ok(preserved.endsWith('...\n\n' + articleLink + '\nhttps://example.org/second'), 'Keep every original link');
-	const preservedWithFooter = mastodonStatusText(rawLinks, 100, 23, link);
-	assert.ok(preservedWithFooter.endsWith(articleLink+'\nhttps://example.org/second\n'+link), 'Keep original links and place the Substack Note last');
-	assert.ok(mastodonLength(preservedWithFooter) <= 100);
+	const excerptWithFooter = mastodonStatusText(rawLinks, 100, 23, link);
+	assert.deepEqual(excerptWithFooter.match(/https?:\/\/[^\s]+/g), [link], 'A shortened Note contains only the link to the complete Substack Note');
+	assert.ok(mastodonLength(excerptWithFooter) <= 100);
 	const alreadyLinked = { type: 'doc', content: [{ type: 'text', text: 'Long note. '.repeat(100)+link+'.' }] };
 	const deduplicated = mastodonStatusText(alreadyLinked, 100, 23, link);
 	assert.equal(deduplicated.split(link).length-1, 1, 'Do not duplicate a Substack URL already present, including trailing punctuation');
 	assert.ok(deduplicated.endsWith('\n'+link));
 	assert.ok(mastodonLength(deduplicated) <= 100);
-	assert.equal(mastodonStatusText({ type: 'doc', content: [{ type: 'text', text: articleLink }] }, 23, 23), articleLink, 'Count links using the server reservation');
-	assert.throws(() => mastodonStatusText(rawLinks, 40, 23), /links/i, 'Fail instead of silently dropping links that cannot fit');
+	assert.equal(mastodonStatusText({ type: 'doc', content: [{ type: 'text', text: articleLink }] }, 23, 23, link), articleLink, 'Count links using the server reservation when the complete Note fits');
+	assert.equal(mastodonStatusText(rawLinks, 23, 23, link), link, 'Use just the Substack link if no excerpt fits');
+	assert.throws(() => mastodonStatusText(rawLinks, 22, 23, link), /link/i, 'Reject a server limit that cannot fit even the Substack link');
 	const adjacent = { type: 'doc', content: [{ type: 'paragraph', content: [...linked.content[0].content, { type: 'text', text: 'Next sentence. '.repeat(50) }] }] };
-	assert.ok(mastodonStatusText(adjacent, 100, 23).endsWith('...\n\n' + articleLink), 'Keep the exact hyperlink even without whitespace in the next text node');
+	const adjacentExcerpt = mastodonStatusText(adjacent, 100, 23, link);
+	assert.ok(adjacentExcerpt.startsWith('Read this Next sentence.'), 'Keep the linked label in the opening text');
+	assert.deepEqual(adjacentExcerpt.match(/https?:\/\/[^\s]+/g), [link]);
 	const hugeUrl = articleLink + '?query=' + 'a'.repeat(500);
-	assert.equal(mastodonStatusText({ type: 'doc', content: [{ type: 'text', text: hugeUrl }] }, 23, 23), hugeUrl, 'Keep long URLs intact using the server character count');
+	assert.equal(mastodonStatusText({ type: 'doc', content: [{ type: 'text', text: hugeUrl }] }, 23, 23, link), hugeUrl, 'Keep long URLs intact when the complete Note fits');
+	const pressReview = { type: 'doc', content: [
+		{ type: 'heading', content: [{ type: 'text', text: 'La menace sur la littérature devient matière à fiction' }] },
+		{ type: 'paragraph', content: [{ type: 'text', text: 'Dans un dialogue littéraire, un auteur interroge une machine. '.repeat(20) }] },
+		...Array.from({ length: 30 }, (_, index) => ({ type: 'paragraph', content: [{ type: 'text', text: 'Source '+index, marks: [{ type: 'link', attrs: { href: 'https://example.org/article-'+index } }] }] }))
+	] };
+	const publishedNote = 'https://substack.com/@tcrouzet/note/c-400288900';
+	const pressExcerpt = mastodonStatusText(pressReview, 500, 23, publishedNote);
+	assert.ok(pressExcerpt.startsWith('La menace sur la littérature devient matière à fiction\n\nDans un dialogue littéraire'));
+	assert.deepEqual(pressExcerpt.match(/https?:\/\/[^\s]+/g), [publishedNote], 'Regression: a link-heavy press review must not become a stack of source links');
+	assert.ok(pressExcerpt.endsWith('...\n\n'+publishedNote));
+	assert.ok(mastodonLength(pressExcerpt) <= 500);
 
 	const configuration = { statuses: { max_characters: 100, max_media_attachments: 4, characters_reserved_per_url: 23 }, media_attachments: { image_size_limit: 1000, supported_mime_types: ['image/png'] } };
 	let mediaChecks = 0;
@@ -108,12 +116,13 @@ module.exports = (async () => {
 		assert.equal(request.headers['Idempotency-Key'], 'to-substack-note-123');
 		const payload = JSON.parse(request.body);
 		assert.ok(payload.status.endsWith('...\n\n'+link));
+		assert.deepEqual(payload.status.match(/https?:\/\/[^\s]+/g), [link]);
 		assert.ok(mastodonLength(payload.status) <= configuration.statuses.max_characters);
 		assert.deepEqual(payload.media_ids, ['42']);
 		return { status: 200, json: { id: '1234', url: 'https://mastodon.example/@writer/1234' } };
 	};
 	const image = { type: 'image2', attrs: { src: 'data:image/png;base64,AAEC', alt: 'Accessible image' } };
-	const illustrated = { ...long, content: [image, ...long.content, image] };
+	const illustrated = { ...long, content: [image, ...long.content, ...rawLinks.content, image] };
 	const beforePost = requests.length;
 	assert.equal(await publishMastodonNote(session, illustrated, link), 'https://mastodon.example/@writer/1234');
 	assert.equal(mediaChecks, 1);
@@ -217,6 +226,6 @@ module.exports = (async () => {
 	await disconnected.mirrorNote(short, link);
 	assert.equal(requests.length, beforeDisconnected, 'Respect an intentional disconnection');
 	assert.equal(buttons.length, 0);
-	console.log('Mastodon: OAuth state and PKCE, origin binding, truncation preserving original links, media, limits and no duplicate posts pass.');
+	console.log('Mastodon: OAuth, full short Notes, opening excerpts with one Substack link, link-heavy review regression, media, limits and no duplicate posts pass.');
 	console.log('Mastodon recovery: missing/invalid secrets, HTTP 401/403, browser authorization, single Mastodon-only resume and uncertain-publication protection pass.');
 })();
