@@ -208,19 +208,19 @@ export class PostModal extends Modal {
 	private async mirrorNote(body: PostNode, sourceUrl: string): Promise<void> {
 		if (!this.plugin.settings.mastodonSecretId && !this.plugin.mastodonAccount) return;
 		const status = this.contentEl.createEl('p', { text: t('publishingMastodon'), attr: { role: 'status', 'aria-live': 'polite' } });
-		const actions = new Setting(this.contentEl);
-		actions.settingEl.hidden = true;
+		let actions: Setting | undefined;
 		let busy = false;
 		let finished = false;
 		const publish = async (): Promise<void> => {
 			if (busy || finished || !this.modalEl.isConnected) return;
 			if (this.plugin.hasMastodonLogin || this.plugin.mastodonBusy) {
 				status.setText(t('mastodonReconnectThenPublish'));
-				actions.settingEl.hidden = false;
+				showActions();
 				return;
 			}
 			busy = true;
-			actions.settingEl.hidden = true;
+			actions?.settingEl.remove();
+			actions = undefined;
 			status.setAttribute('role', 'status');
 			status.setText(t('publishingMastodon'));
 			try {
@@ -236,22 +236,26 @@ export class PostModal extends Modal {
 				if (error instanceof MastodonError && error.reconnect) {
 					this.plugin.mastodonAccount = '';
 					this.plugin.mastodonError = error.message;
-					actions.settingEl.hidden = false;
+					showActions();
 				} else { finished = true; }
 			} finally { busy = false; }
 		};
-		actions.addButton(button => button.setButtonText(t('reconnectMastodon')).onClick(async () => {
-			if (busy || finished || !this.modalEl.isConnected) return;
-			button.setDisabled(true);
-			try {
-				await this.plugin.connectMastodon();
-				status.setText(this.plugin.mastodonError || t('mastodonReconnectThenPublish'));
-			} catch (error) {
-				status.setAttribute('role', 'alert');
-				status.setText(error instanceof MastodonError ? error.message : t('mastodonConnectionFailed'));
-			} finally { button.setDisabled(false); }
-		}));
-		actions.addButton(button => button.setButtonText(t('publishMastodon')).onClick(publish));
+		const showActions = (): void => {
+			if (actions) return;
+			actions = new Setting(this.contentEl);
+			actions.addButton(button => button.setButtonText(t('reconnectMastodon')).onClick(async () => {
+				if (busy || finished || !this.modalEl.isConnected) return;
+				button.setDisabled(true);
+				try {
+					await this.plugin.connectMastodon();
+					status.setText(this.plugin.mastodonError || t('mastodonReconnectThenPublish'));
+				} catch (error) {
+					status.setAttribute('role', 'alert');
+					status.setText(error instanceof MastodonError ? error.message : t('mastodonConnectionFailed'));
+				} finally { button.setDisabled(false); }
+			}));
+			actions.addButton(button => button.setButtonText(t('publishMastodon')).onClick(publish));
+		};
 		await publish();
 	}
 

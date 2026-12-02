@@ -152,9 +152,10 @@ module.exports = (async () => {
 	const buttons = [];
 	class Element {
 		constructor() { this.children = []; this.hidden = false; this.isConnected = true; }
-		createEl(tag, options = {}) { const element = new Element(); element.tag = tag; element.text = options.text; this.children.push(element); return element; }
+		createEl(tag, options = {}) { const element = new Element(); element.tag = tag; element.text = options.text; element.parent = this; this.children.push(element); return element; }
 		setText(value) { this.text = value; }
 		setAttribute() {}
+		remove() { if (this.parent) this.parent.children = this.parent.children.filter(element => element !== this); this.isConnected = false; }
 	}
 	class Modal {
 		constructor(app) { this.app = app; this.contentEl = new Element(); this.modalEl = new Element(); }
@@ -178,6 +179,14 @@ module.exports = (async () => {
 		}
 	});
 	const { PostModal } = postModule.exports;
+	const connectedPlugin = { app: {}, settings: { mastodonSecretId: 'fixture-secret' }, mastodonAccount: session.account, getMastodonSession: () => session };
+	respond = request => ({ status: 200, json: request.url.endsWith('/api/v2/instance') ? { configuration } : { id: '1234', url: 'https://mastodon.example/@writer/1234' } });
+	const connectedModal = new PostModal(connectedPlugin, {}), beforeAutomatic = requests.length;
+	await connectedModal.mirrorNote(short, link);
+	assert.equal(requests.slice(beforeAutomatic).filter(request => request.url.endsWith('/api/v1/statuses')).length, 1, 'Publishing on Mastodon is automatic when connected');
+	assert.equal(buttons.length, 0, 'Never create reconnect or publish buttons on a successful automatic post');
+	assert.equal(connectedModal.contentEl.children.some(element => element.tag === 'div'), false, 'No hidden or disabled recovery row remains after success');
+	assert.ok(connectedModal.contentEl.children.some(element => element.tag === 'a' && element.text === 'openMastodonPost'));
 	for (const failure of ['missing', 'invalid', '401-instance', '403-instance', '401-status', '403-status']) {
 		buttons.length = 0;
 		let stored = failure === 'missing' ? null : session, pendingAuthorization = false, reconnected = false, signIns = 0;
@@ -194,7 +203,7 @@ module.exports = (async () => {
 		const modal = new PostModal(plugin, {});
 		await modal.mirrorNote(short, link);
 		const row = modal.contentEl.children.find(element => element.tag === 'div');
-		assert.equal(row.hidden, false, 'Offer reconnection for '+failure);
+		assert.ok(row, 'Offer reconnection for '+failure);
 		assert.equal(plugin.mastodonAccount, '');
 		const reconnect = buttons.find(button => button.text === 'reconnectMastodon');
 		const resume = buttons.find(button => button.text === 'publishMastodon');
@@ -208,7 +217,8 @@ module.exports = (async () => {
 		await Promise.all([resume.callback(), resume.callback()]);
 		await resume.callback();
 		assert.equal(requests.slice(beforeResume).filter(request => request.url.endsWith('/api/v1/statuses')).length, 1, 'Resume the Mastodon copy once, never the Substack publication');
-		assert.equal(row.hidden, true);
+		assert.equal(modal.contentEl.children.includes(row), false, 'Remove recovery controls from the dialog after resuming');
+		assert.equal(modal.contentEl.children.some(element => element.tag === 'div'), false);
 		assert.ok(modal.contentEl.children.some(element => element.tag === 'a' && element.text === 'openMastodonPost'));
 	}
 	buttons.length = 0;
@@ -217,7 +227,7 @@ module.exports = (async () => {
 	respond = request => ({ status: request.url.endsWith('/api/v2/instance') ? 200 : 500, json: { configuration } });
 	const uncertainModal = new PostModal(uncertainPlugin, {}), beforeUncertain = requests.length;
 	await uncertainModal.mirrorNote(short, link);
-	assert.equal(uncertainModal.contentEl.children.find(element => element.tag === 'div').hidden, true, 'An uncertain post must not offer a blind retry');
+	assert.equal(uncertainModal.contentEl.children.some(element => element.tag === 'div'), false, 'An uncertain post must not create reconnect or retry buttons');
 	for (const button of buttons) await button.callback();
 	assert.equal(requests.slice(beforeUncertain).filter(request => request.url.endsWith('/api/v1/statuses')).length, 1);
 	buttons.length = 0;
