@@ -108,6 +108,7 @@ async function request(session: string, options: RequestUrlParam, timeoutMs = 15
 	}
 	if (response.status < 200 || response.status >= 300) {
 		if (publishingDraft) throw new SubstackError(t(response.status >= 400 && response.status < 500 ? 'draftPublicationFailed' : 'draftPublicationUncertain'), response.status);
+		if (publishingNote && response.status >= 400 && response.status < 500) throw new SubstackError(t('notePublicationFailed', { status: String(response.status) }), response.status);
 		if (options.method === 'POST') throw new SubstackError(t(publishingNote ? 'notePublicationUncertain' : 'draftCreationUnconfirmed'));
 		throw new SubstackError(t('substackUnavailable'));
 	}
@@ -157,6 +158,14 @@ export async function publishDraft(session: string, newsletter: Newsletter, draf
 	} catch { throw new SubstackError(t('draftPublicationUncertain')); }
 }
 
+const NOTE_CHARACTER_LIMIT = 9999;
+
+// Substack counts the text plus a blank line (two characters) before every block, lists and list items included.
+function noteLength(node: PostNode): number {
+	const separator = node.type === 'text' || node.type === 'doc' ? 0 : 2;
+	return (node.content || []).reduce((total, child) => total + noteLength(child), separator + (node.text?.length || 0));
+}
+
 export async function publishNote(session: string, body: PostNode): Promise<string> {
 	const images = new Set<string>();
 	let hasText = false;
@@ -186,7 +195,8 @@ export async function publishNote(session: string, body: PostNode): Promise<stri
 			let start = index;
 			while (start > 0 && linkHref(siblings[start - 1]) === href) start--;
 			const label = siblings.slice(start, index + 1).map(part => part.text || '').join('');
-			if (label !== href) children.push({ type: 'text', text: ` (${href})` });
+			// Substack already turns a bare address such as example.org into a link.
+			if (label !== href && label !== href.replace(/^https?:\/\//i, '').replace(/\/$/, '')) children.push({ type: 'text', text: ` (${href})` });
 			return children;
 		}, []);
 		const marks = node.marks?.filter(mark => mark.type !== 'link').map(mark => ({ ...mark, type: mark.type === 'strong' ? 'bold' : mark.type === 'em' ? 'italic' : mark.type }));
@@ -194,9 +204,11 @@ export async function publishNote(session: string, body: PostNode): Promise<stri
 		if (node.type === 'doc') return { type: 'doc', attrs: { schemaVersion: 'v1' }, content: content?.length ? content : [{ type: 'paragraph' }] };
 		return { ...node, ...(content ? { content } : {}), ...(marks ? { marks } : {}) };
 	};
-	const bodyJson = convert(body);
+	const bodyJson = convert(body) as PostNode;
 	if (!hasText && !images.size) throw new SubstackError(t('emptyNote'));
 	if (images.size > 20) throw new SubstackError(t('tooManyNoteImages'));
+	const length = noteLength(bodyJson) - 2;
+	if (length > NOTE_CHARACTER_LIMIT) throw new SubstackError(t('noteTooLong', { length: String(length), limit: String(NOTE_CHARACTER_LIMIT) }));
 	const attachmentIds: (string | number)[] = [];
 	for (const image of images) {
 		try {

@@ -256,6 +256,14 @@ module.exports = (async () => {
 	assert.deepEqual(convertedLinks[1].marks, [{ type: 'italic' }]);
 	assert.equal(convertedLinks.some(node => node.marks?.some(mark => mark.type === 'link')), false, 'Note hyperlinks become visible URLs, with one URL per formatted label');
 	assert.equal(JSON.stringify(formattedLinks), originalLinks, 'Keep the original Markdown-derived links for local content and other destinations');
+	await publishNote('token', { type: 'doc', content: [{ type: 'paragraph', content: [linked('example.org', 'https://example.org/'), { type: 'text', text: ' · ' }, linked('example.org', 'https://example.org/read')] }] });
+	assert.equal(JSON.parse(requests.at(-1).body).bodyJson.content[0].content.map(node => node.text).join(''), 'example.org · example.org (https://example.org/read)', 'A bare address needs no second copy of itself');
+	const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+	const listNote = length => ({ type: 'doc', content: [paragraph('a'.repeat(length)), { type: 'bulletList', content: [{ type: 'listItem', content: [paragraph('b')] }] }] });
+	await publishNote('token', listNote(9992));
+	const beforeLongNote = requests.length;
+	await assert.rejects(publishNote('token', listNote(9993)), /10000 caractères.*9999/);
+	assert.equal(requests.length, beforeLongNote, 'A Note over the Substack limit must be rejected before any request');
 	const beforeEmptyNote = requests.length;
 	await assert.rejects(publishNote('token', { type: 'doc', content: [{ type: 'paragraph' }] }), /aucun texte/);
 	await assert.rejects(publishNote('token', { type: 'doc', content: Array.from({ length: 21 }, (_, index) => ({ type: 'image2', attrs: { src: `https://example.org/${index}.png` } })) }), /maximum 20/);
@@ -289,7 +297,7 @@ module.exports = (async () => {
 	}
 	for (const [response, message] of [
 		[{ status: 401 }, /refusée ou expirée/], [{ status: 403 }, /refusé la publication/],
-		[{ status: 429 }, /trop de demandes/], [{ status: 500 }, /Vérifiez vos Notes/],
+		[{ status: 400 }, /erreur 400.*pas été publiée/], [{ status: 429 }, /trop de demandes/], [{ status: 500 }, /Vérifiez vos Notes/],
 		[{ status: 200, json: {} }, /Vérifiez vos Notes/], [{ status: 200, json: { id: '../456' } }, /Vérifiez vos Notes/]
 	]) {
 		respond = () => response;

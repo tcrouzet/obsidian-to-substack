@@ -15,6 +15,8 @@
   "notePublished": "Note publiée sur Substack.",
   "openNote": "Ouvrir la note dans Substack",
   "notePublicationUncertain": "Substack ne confirme pas la publication. Vérifiez vos Notes avant de recommencer.",
+  "notePublicationFailed": "Substack a refusé la note (erreur {status}). Elle n’a pas été publiée.",
+  "noteTooLong": "Cette note est trop longue : {length} caractères une fois les liens écrits en clair, pour un maximum de {limit}. Rien n’a été publié.",
   "notePermissionDenied": "Substack a refusé la publication de la note. Vérifiez les droits de votre compte.",
   "noteImageUploadFailed": "L’envoi d’une image a échoué. La note n’a pas été publiée.",
   "tooManyNoteImages": "Une Note Substack peut contenir au maximum 20 images.",
